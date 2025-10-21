@@ -1,0 +1,18 @@
+{
+  "File": "Automated_Radiographic_Report_Generation_Purely_on_Transformer_A_Multicriteria_Supervised_Approach",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CXR-RePaiR, IU X-ray, MIMIC-CXR, NIH ChestX-ray14",
+  "Datasets (eval)": "CXR-RePaiR, IU X-ray, MIMIC-CXR, NIH ChestX-ray14",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "TrMRG",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "BERT, LSTM, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

@@ -1,0 +1,18 @@
+{
+  "File": "formative_v8i1e32690",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CXR-RePaiR, IU X-ray, MIMIC-CXR",
+  "Datasets (eval)": "CXR-RePaiR, IU X-ray, MIMIC-CXR",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "ALBEF",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

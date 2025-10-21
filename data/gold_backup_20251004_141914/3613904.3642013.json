@@ -1,0 +1,18 @@
+{
+  "File": "3613904.3642013",
+  "Modality": "X-Ray",
+  "Datasets (train)": "MIMIC-CXR",
+  "Datasets (eval)": "MIMIC-CXR",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "LLaMA",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "Not reported",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

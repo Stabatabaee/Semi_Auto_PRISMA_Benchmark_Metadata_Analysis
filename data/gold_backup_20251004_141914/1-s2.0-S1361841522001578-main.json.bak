@@ -1,0 +1,18 @@
+{
+  "File": "1-s2.0-S1361841522001578-main",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CheXpert, IU X-ray, MIMIC-CXR",
+  "Datasets (eval)": "CheXpert, IU X-ray, MIMIC-CXR",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "CheXpert",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CNN, ResNet50",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

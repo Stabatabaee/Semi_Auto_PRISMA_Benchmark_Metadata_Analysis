@@ -1,0 +1,18 @@
+{
+  "File": "PIIS2405844024035473",
+  "Modality": "X-Ray",
+  "Datasets (train)": "IU X-ray, NIH ChestX-ray14, Open-i",
+  "Datasets (eval)": "IU X-ray, NIH ChestX-ray14, Open-i",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "Transformer, ViT",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

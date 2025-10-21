@@ -1,0 +1,18 @@
+{
+  "File": "fdgth-1-1535168",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CheXpert, IU X-ray",
+  "Datasets (eval)": "CheXpert, IU X-ray",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "ALBEF",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CNN, ResNet50, Swin",
+  "Lang Dec": "BERT, GPT-2, LSTM, T5, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Not reported",
+  "Metrics (primary)": "Not reported"
+}

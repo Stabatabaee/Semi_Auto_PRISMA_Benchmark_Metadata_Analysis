@@ -1,0 +1,18 @@
+{
+  "File": "End-to-End_Clustering_Enhanced_Contrastive_Learning_for_Radiology_Reports_Generation",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CXR-RePaiR, CheXpert, IU X-ray, MIMIC-CXR, NIH ChestX-ray14, Open-i",
+  "Datasets (eval)": "CXR-RePaiR, CheXpert, IU X-ray, MIMIC-CXR, NIH ChestX-ray14, Open-i",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "CXR-IRGen",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

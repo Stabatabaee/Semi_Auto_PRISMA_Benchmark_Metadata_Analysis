@@ -1,0 +1,18 @@
+{
+  "File": "2024.lrec-main.529",
+  "Modality": "X-Ray",
+  "Datasets (train)": "MIMIC-CXR",
+  "Datasets (eval)": "MIMIC-CXR",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "ALBEF",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

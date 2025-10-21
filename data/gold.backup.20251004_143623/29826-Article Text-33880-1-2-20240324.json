@@ -1,0 +1,18 @@
+{
+  "File": "29826-Article Text-33880-1-2-20240324",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CheXpert, IU X-ray, MIMIC-CXR, NIH ChestX-ray14",
+  "Datasets (eval)": "CheXpert, IU X-ray, MIMIC-CXR, NIH ChestX-ray14",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "BLIP-2",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

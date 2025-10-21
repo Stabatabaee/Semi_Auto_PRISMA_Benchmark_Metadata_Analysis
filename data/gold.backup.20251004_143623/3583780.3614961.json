@@ -1,0 +1,18 @@
+{
+  "File": "3583780.3614961",
+  "Modality": "X-Ray",
+  "Datasets (train)": "IU X-ray, MIMIC-CXR",
+  "Datasets (eval)": "IU X-ray, MIMIC-CXR",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "ALBEF",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "GPT-2, T5, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

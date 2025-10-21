@@ -1,0 +1,18 @@
+{
+  "File": "Multi-Modal_Understanding_and_Generation_for_Medical_Images_and_Text_via_Vision-Language_Pre-Training",
+  "Modality": "X-Ray",
+  "Datasets (train)": "IU X-ray, mimic-cxr, chexpert, nih chestx-ray14",
+  "Datasets (eval)": "IU X-ray, mimic-cxr, chexpert, nih chestx-ray14",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "BERT, Transformer, CNN, ResNet50",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CNN, ResNet50",
+  "Lang Dec": "BERT, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

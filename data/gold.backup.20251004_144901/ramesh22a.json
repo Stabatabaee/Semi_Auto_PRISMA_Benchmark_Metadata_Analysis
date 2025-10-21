@@ -1,0 +1,18 @@
+{
+  "File": "ramesh22a",
+  "Modality": "X-Ray, CT",
+  "Datasets (train)": "IU X-ray, mimic-cxr, cxr-repair",
+  "Datasets (eval)": "IU X-ray, mimic-cxr, cxr-repair",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "ALBEF",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CLIP",
+  "Lang Dec": "BERT, GPT-3, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

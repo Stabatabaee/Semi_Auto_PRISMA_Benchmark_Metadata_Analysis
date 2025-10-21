@@ -1,0 +1,18 @@
+{
+  "File": "bioengineering-11-00351",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CheXpert, MIMIC-CXR, Open-i",
+  "Datasets (eval)": "CheXpert, MIMIC-CXR, Open-i",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "CheXpert",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "BERT, GPT-2, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Not reported",
+  "Metrics (primary)": "Not reported"
+}

@@ -1,0 +1,18 @@
+{
+  "File": "Automatic_Radiology_Report_Generator_Using_Transformer_With_Contrast-Based_Image_Enhancement",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CXR-RePaiR, NIH ChestX-ray14, Open-i",
+  "Datasets (eval)": "CXR-RePaiR, NIH ChestX-ray14, Open-i",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "TrMRG",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "BERT, LSTM, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

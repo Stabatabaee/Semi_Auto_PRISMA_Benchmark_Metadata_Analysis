@@ -1,0 +1,18 @@
+{
+  "File": "1-s2.0-S1361841522002341-main",
+  "Modality": "X-Ray",
+  "Datasets (train)": "mimic-cxr, chexpert",
+  "Datasets (eval)": "mimic-cxr, chexpert",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "BERT, Transformer, LSTM, CNN",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CNN",
+  "Lang Dec": "BERT, Transformer, LSTM",
+  "Fusion": "cross-attention, co-attention",
+  "Objectives": "contrastive",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

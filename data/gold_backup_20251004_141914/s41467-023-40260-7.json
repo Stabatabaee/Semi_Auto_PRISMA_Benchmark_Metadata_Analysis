@@ -1,0 +1,18 @@
+{
+  "File": "s41467-023-40260-7",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CheXpert, MIMIC-CXR, NIH ChestX-ray14, PadChest",
+  "Datasets (eval)": "CheXpert, MIMIC-CXR, NIH ChestX-ray14, PadChest",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "CXR-IRGen",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Not reported",
+  "Metrics (primary)": "Not reported"
+}

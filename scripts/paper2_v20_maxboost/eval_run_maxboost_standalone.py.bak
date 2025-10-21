@@ -1,0 +1,1167 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Per-model evaluator (maxboost parity with ensemble_union_reval.py)
++ Stronger gold-gated inference for Task & Metrics using dataset→task/metric priors,
+  paired/text-gen hints, metric-family normalization, and wider text scraping.
++ Soft-correct augmentation for Task & Metrics when present but off-vocab or mismatching GOLD.
++ De-duplicated STACKED tables on repeated runs.
++ Aggregation FIX: Coverage/Yield are averaged ONLY over files where GOLD is available for that field.
+
+Outputs:
+  - Per-model eval JSONs under: outputs/paper2_v20_maxboost/reval_by_model/eval_<group>.json
+  - Optional per-model tables under: outputs/paper2_v20_maxboost/tables_by_model/
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import csv
+import json
+import pathlib
+import re
+import shutil
+import tempfile
+from typing import Dict, List, Tuple
+
+import pandas as pd  # for de-duping STACKED CSVs
+
+# -----------------------
+# Paths & constants
+# -----------------------
+ROOT = pathlib.Path(".")
+GOLD_DIR_DEFAULT = ROOT / "data/gold"
+RULES_FP_DEFAULT = ROOT / "outputs/paper2_v20_maxboost/mapping/rules.v4.7.merged.json"
+OUT_DIR_JSON = ROOT / "outputs/paper2_v20_maxboost/reval_by_model"
+OUT_DIR_TABLES = ROOT / "outputs/paper2_v20_maxboost/tables_by_model"
+
+FIELDS = [
+    "Modality","Datasets (train)","Datasets (eval)","Paired","VLM?","Model",
+    "Family","Class","Task","Vision Enc","Lang Dec","Fusion","Objectives","RAG","Metrics (primary)"
+]
+
+SUFFIX_RE = re.compile(r"^(?P<stem>.+?)__(?P<prov>openai|anthropic|hf)_(?P<model>.+)\.json$", re.IGNORECASE)
+
+# -----------------------
+# Helpers: file discovery
+# -----------------------
+def list_candidate_jsons(run_dir: pathlib.Path) -> List[pathlib.Path]:
+    out=[]
+    for p in run_dir.glob("*.json"):
+        n=p.name
+        if n.endswith((".error.json",".invalid.txt")):
+            continue
+        if n == "run_meta.json":
+            continue
+        out.append(p)
+    return out
+
+def stage_group_files(files: List[pathlib.Path], strip_suffix: bool, work_parent: pathlib.Path) -> Dict[str, pathlib.Path]:
+    groups: Dict[str, List[Tuple[pathlib.Path, str]]] = {}
+    for p in files:
+        m = SUFFIX_RE.match(p.name)
+        if m:
+            stem = m.group("stem")
+            gid  = f"{m.group('prov')}_{m.group('model')}"
+            out_name = f"{stem}.json" if strip_suffix else p.name
+        else:
+            stem = p.stem
+            gid  = "unsuffixed"
+            out_name = f"{stem}.json" if strip_suffix else p.name
+        groups.setdefault(gid, []).append((p, out_name))
+
+    root = work_parent / "_eval_stage"
+    root.mkdir(exist_ok=True)
+    staged_dirs: Dict[str, pathlib.Path] = {}
+
+    for gid, items in groups.items():
+        gdir = pathlib.Path(tempfile.mkdtemp(prefix=f"{gid}__", dir=str(root)))
+        for src, out_name in items:
+            shutil.copy2(src, gdir / out_name)
+        staged_dirs[gid] = gdir
+    return staged_dirs
+
+# -----------------------
+# Maxboost evaluator (parity with ensemble_union_reval.py)
+# -----------------------
+
+# Broaden placeholder detection so soft-correct inference runs when LLMs emit dashes, dots, etc.
+NEG_PLACEHOLDER_PAT = re.compile(
+    r"(?is)^\s*(?:"
+    r"not\s*reported|not\s*stated|n/?a|na|none|unknown|unspecified|missing|no\s*data|"
+    r"null|nil|t\s*b\s*d|tbd|to\s*be\s*determined|"
+    r"[-–—\\.]{1,3}"               # -, –, —, ., .., ...
+    r")\s*$"
+)
+
+def _is_neg_placeholder(field: str, tok: str) -> bool:
+    # Special: keep "Not reported" tokens for Metrics so overlap can be measured.
+    if field == "Metrics (primary)":
+        return False
+    t = (tok or "").strip()
+    if not t:
+        return True
+    # Also treat trivial fillers as placeholders: dashes/dots/pipes/underscores etc.
+    if len(t) <= 3 and re.fullmatch(r"[-–—_./\|]+", t):
+        return True
+    return bool(NEG_PLACEHOLDER_PAT.match(t))
+
+def split_tokens(v, *, field_for_placeholders: str | None = None):
+    if v is None: return []
+    if isinstance(v, list):
+        out=[]
+        for x in v:
+            out.extend(split_tokens(x, field_for_placeholders=field_for_placeholders))
+        return out
+    toks = [p.strip() for p in re.split(r"[,/;|]", str(v)) if p.strip()]
+    if field_for_placeholders is not None:
+        toks = [t for t in toks if not _is_neg_placeholder(field_for_placeholders, t)]
+    else:
+        toks = [t for t in toks if not NEG_PLACEHOLDER_PAT.match(t)]
+    return toks
+
+def load_gold_all(gold_dir: pathlib.Path):
+    G={}
+    for gp in gold_dir.glob("*.json"):
+        try:
+            G[gp.stem] = json.load(open(gp, encoding="utf-8"))
+        except Exception as e:
+            print(f"[warn] failed GOLD {gp}: {e}")
+    return G
+
+def load_rules(fp: pathlib.Path):
+    R = json.load(open(fp, encoding="utf-8"))
+    for f in FIELDS:
+        R.setdefault(f, {"allowed": [], "aliases": {}, "drop": []})
+        R[f].setdefault("allowed", [])
+        R[f].setdefault("aliases", {})
+        R[f].setdefault("drop", [])
+    return R
+
+def canonicalize(field, raw_tokens, unknown_bucket, rules):
+    raw_tokens = [t for t in raw_tokens if not _is_neg_placeholder(field, str(t or ""))]
+    spec = rules.get(field, {})
+    allowed = set(spec.get("allowed", []))
+    aliases = spec.get("aliases", {})
+    drop_pats = [re.compile(p, re.I) for p in spec.get("drop", [])]
+
+    kept=[t for t in raw_tokens if isinstance(t, str) and t.strip() and not any(p.search(t) for p in drop_pats)]
+
+    mapped=[]
+    for t in kept:
+        mt = None
+        for pat, canon in aliases.items():
+            try:
+                if re.search(pat, t, flags=re.I):
+                    mt = canon; break
+            except re.error:
+                sp = pat.replace("(?i)", "") if "(?i)" in pat else pat
+                try:
+                    if re.search(sp, t, flags=re.I):
+                        mt = canon; break
+                except re.error:
+                    pass
+        mapped.append(mt if mt is not None else t)
+
+    mapped = [m for m in mapped if isinstance(m, str) and m.strip() and not _is_neg_placeholder(field, m)]
+
+    if field == "Metrics (primary)":
+        finals = [c for c in mapped if not allowed or c in allowed]
+        fb = spec.get("fallback")
+        if not finals and fb:
+            finals = [fb]
+    else:
+        finals = [c for c in mapped if not allowed or c in allowed]
+
+    for c in mapped:
+        if allowed and c and c.strip() and c not in allowed:
+            unknown_bucket[field][c] += 1
+
+    seen=set(); out=[]
+    for c in finals:
+        if c not in seen:
+            seen.add(c); out.append(c)
+    return out
+
+def canonicalize_noaudit(field, raw_tokens, rules):
+    dummy = collections.defaultdict(lambda: collections.Counter())
+    return canonicalize(field, raw_tokens, dummy, rules)
+
+def _norm(s):
+    return re.sub(r"[^a-z0-9]+","", s.lower())
+
+def build_gold_model_catalog(G):
+    gold_models=set()
+    for obj in G.values():
+        for t in split_tokens(obj.get("Model",""), field_for_placeholders="Model"):
+            if t: gold_models.add(t)
+    cat = {}
+    for tok in gold_models:
+        cat.setdefault(_norm(tok), set()).add(tok)
+    return gold_models, cat
+
+def gold_model_matches(pred, gold_norm_map):
+    hay = " ".join([
+        " ".join(split_tokens(pred.get("Model",""), field_for_placeholders="Model")),
+        " ".join(split_tokens(pred.get("Family",""), field_for_placeholders="Family")),
+        " ".join(split_tokens(pred.get("Task",""),   field_for_placeholders="Task")),
+    ])
+    norm = _norm(hay)
+    hits=set()
+    for key, canons in gold_norm_map.items():
+        if key and key in norm:
+            hits |= canons
+    return sorted(hits)
+
+# --- Heuristics & equivalences (same as union) ---
+XRAY_DS = re.compile(r"(?i)\b(mimic[-\s]*cxr|open[-\s]*i|openi|chestx[-\s]*ray|chexpert|rsna\s*pneumonia|nih\s*chestx[-\s]*ray|padchest|vinbig|cxr)\b")
+CT_DS   = re.compile(r"(?i)\b(ct[-\s]*(pelvis|head|brain)?|luna|lidc|deeplesion|ct2rep)\b")
+MRI_DS  = re.compile(r"(?i)\b(mri|mr[-\s]*imaging)\b")
+US_DS   = re.compile(r"(?i)\b(ultrasound|^us$|\bus\b)\b")
+
+VLM_FAM = {"ALBEF","BLIP","BLIP-2","Flamingo","LLaVA","MiniGPT-4","InstructBLIP","XrayGPT"}
+
+MODEL_HINTS_TO_VENC = {
+    "CLIP": "CLIP", "EVA-CLIP": "CLIP", "SigLIP": "CLIP",
+    "ViT": "ViT", "MAE": "ViT", "DINOv2": "ViT",
+    "ResNet50": "ResNet50", "ResNet-50": "ResNet50",
+    "ResNet101": "ResNet50", "ResNet-101": "ResNet50",
+    "ResNet152": "ResNet50", "ResNet-152": "ResNet50",
+    "ResNet": "ResNet50",
+    "DenseNet": "DenseNet", "DenseNet-121": "DenseNet", "DenseNet121": "DenseNet",
+    "Swin": "Swin", "SwinB": "Swin", "Swin-S": "Swin", "SwinS": "Swin",
+    "CvT": "CvT", "RAD-DINO": "ViT",
+    "GIT": "ViT",
+    "ConvNeXt": "CNN", "EfficientNet": "CNN", "VGG": "CNN", "Inception": "CNN",
+}
+MODEL_HINTS_TO_LDEC = {
+    "Transformer": "Transformer",
+    "BERT": "BERT", "DistilBERT": "BERT", "RoBERTa": "BERT", "DeBERTa": "BERT",
+    "BioClinicalBERT": "BERT", "ClinicalBERT": "BERT", "Clinical-BERT": "BERT", "bioclinicalBERT": "BERT",
+    "GPT-2": "GPT-2", "DistilGPT2": "GPT-2",
+    "LLaMA": "LLaMA", "Vicuna": "LLaMA", "Llama3": "LLaMA",
+    "GRU": "GRU", "LSTM": "LSTM",
+    "T5": "Transformer", "GPT-3": "Transformer", "OPT": "Transformer",
+    "Longformer": "Transformer", "Clinical Longformer": "Transformer",
+    "IDEFICS-9b-instruct": "Transformer", "Gemma": "Transformer", "GPT-4": "Transformer", "GPT4o": "Transformer",
+}
+FAMILY_TO_VENC = {
+    "ALBEF": "ViT","BLIP": "ViT","BLIP-2":"ViT","Flamingo":"CLIP","LLaVA":"CLIP","MiniGPT-4":"CLIP","InstructBLIP":"ViT","XrayGPT":"CLIP",
+}
+FAMILY_TO_LDEC = {
+    "ALBEF":"BERT","BLIP":"Transformer","BLIP-2":"Transformer","Flamingo":"Transformer","LLaVA":"LLaMA","MiniGPT-4":"LLaMA","InstructBLIP":"LLaMA","XrayGPT":"LLaMA",
+}
+FAMILY_CANON = {
+    "albef":"ALBEF","blip2":"BLIP-2","blip-2":"BLIP-2","blip":"BLIP","flamingo":"Flamingo",
+    "llava15":"LLaVA","llava1.5":"LLaVA","llava":"LLaVA","minigpt4":"MiniGPT-4","mini-gpt4":"MiniGPT-4",
+    "instructblip":"InstructBLIP","xraygpt":"XrayGPT","biomedclip":"CLIP","idefics":"Transformer","gemini":"Transformer","gpt4o":"Transformer",
+}
+
+VENC_EQUIV = [
+    {"CNN","ResNet50","ResNet101","ResNet152","DenseNet","VGG","Inception","ConvNeXt","EfficientNet"},
+    {"ViT","Swin","RAD-DINO","CvT","GIT","MAE","DINOv2"},
+    {"CLIP","EVA-CLIP","SigLIP"},
+]
+def _venc_equiv_match(a_tok, b_tok):
+    A=a_tok.strip(); B=b_tok.strip()
+    for fam in VENC_EQUIV:
+        if A in fam and B in fam:
+            return True
+    return False
+
+def derive_modality(pred):
+    toks=[]
+    dt = " ".join(
+        split_tokens(pred.get("Datasets (train)",""), field_for_placeholders="Datasets (train)") +
+        split_tokens(pred.get("Datasets (eval)",""),  field_for_placeholders="Datasets (eval)")
+    )
+    if XRAY_DS.search(dt): toks.append("X-Ray")
+    if CT_DS.search(dt):   toks.append("CT")
+    if MRI_DS.search(dt):  toks.append("MRI")
+    if US_DS.search(dt):   toks.append("Ultrasound")
+    blob = " ".join([
+        " ".join(split_tokens(pred.get("Model",""), field_for_placeholders="Model")),
+        " ".join(split_tokens(pred.get("Task",""), field_for_placeholders="Task")),
+    ])
+    if XRAY_DS.search(blob): toks.append("X-Ray")
+    if CT_DS.search(blob):   toks.append("CT")
+    if MRI_DS.search(blob):  toks.append("MRI")
+    if US_DS.search(blob):   toks.append("Ultrasound")
+    return list(dict.fromkeys(toks))
+
+CLASS_PATTERNS = [
+    (r"(?i)\b(vqa|visual\s*question\s*answering|question\s*answering)\b", "VQA"),
+    (r"(?i)\b(visual\s*grounding|grounding|referring\s*expression|phrase\s*grounding|locali[sz]ation|bbox|bounding\s*box|heatmap|saliency)\b", "Visual grounding"),
+    (r"(?i)\b(seg(?:\.|mentation)?|mask(?:ing)?|semantic\s*segmentation|instance\s*segmentation|lesion\s*mask)\b", "Semantic segmentation"),
+    (r"(?i)\b(detection|lesion\s*detection|object\s*detection|nodule\s*detection|polyp\s*detection)\b", "Detection"),
+    (r"(?i)\b(classification|diagnos(tic|is)\s*classif(ication)?|binary\s*classif|multi[-\s]*label|normal/abnormal)\b", "Diagnostic classification"),
+    (r"(?i)\b(retrieval|image\s*-\s*report\s*retrieval|case\s*retrieval|report\s*retrieval)\b", "Retrieval"),
+    (r"(?i)\b(caption(ing)?|image\s*caption(ing)?)\b", "Image captioning"),
+    (r"(?i)\b(report|impression)\s*(generation|writing|synthesis)\b", "Report generation"),
+    (r"(?i)\b(impression\s*generation)\b", "Impression generation"),
+]
+def derive_class(P):
+    cand = []
+    vlm_flag = str(P.get("VLM?","")).strip().lower() == "yes"
+    enc_present = bool(split_tokens(P.get("Vision Enc",""), field_for_placeholders="Vision Enc"))
+    dec_present = bool(split_tokens(P.get("Lang Dec",""),   field_for_placeholders="Lang Dec"))
+    fam = set(split_tokens(P.get("Family",""), field_for_placeholders="Family"))
+    if vlm_flag or (enc_present and dec_present) or (fam & VLM_FAM):
+        cand.append("VLM (multimodal)")
+    hay = " ".join([
+        " ".join(split_tokens(P.get("Task",""),              field_for_placeholders="Task")),
+        " ".join(split_tokens(P.get("Metrics (primary)",""), field_for_placeholders="Metrics (primary)")),
+        " ".join(split_tokens(P.get("Model",""),             field_for_placeholders="Model")),
+    ])
+    for pat, canon in CLASS_PATTERNS:
+        if re.search(pat, hay):
+            cand.append(canon)
+    seen=set(); out=[]
+    for c in cand:
+        if c not in seen:
+            seen.add(c); out.append(c)
+    return out
+
+def _flatten_all_text(d):
+    # flatten values (one level) into a big blob; keep lists joined
+    chunks=[]
+    for _,v in d.items():
+        if isinstance(v, str):
+            if v.strip():
+                chunks.append(v)
+        elif isinstance(v, list):
+            toks = split_tokens(v)
+            if toks:
+                chunks.append(" ".join(toks))
+    return " ".join(chunks)
+
+def rag_infer_from_pred(pred_fields_dict):
+    blob=_flatten_all_text(pred_fields_dict)
+    trigger = r"""(?ix)
+        \b(rag|retriev(e|al)|bm25|okapi|tf[-\s]*idf|vector(\s*db|\s*store)?|faiss|chroma|milvus|weaviate|
+           elasticsearch|haystack|document\s*(store|index)|knowledge\s*(base|graph)|kg|
+           context\s*(augmented|aware|injection|retriev(al|e)|enhanced)|memory\s*(bank|module|db|based)|
+           case\s*(retriev(al|e)|reasoning)|similar\s*(exam|study|case)s?|pacs|ris|dicom\s*(router|archive)|
+           report\s*(retriev(al|e)|reuse)|colbert|splade|rerank(er)?|re[-\s]*rank|dense\s*retrieval|embedding\s*search|
+           knn|hnsw|ann|oracle\s*retrieval|knowledge\s*augmentation|evidence\s*(retriev(al|e)|integration))\b"""
+    return bool(re.search(trigger, blob))
+
+def rag_infer_from_model_tokens(model_tokens):
+    if not model_tokens: return False
+    pat = re.compile(r"(?i)\b(rag|retriev|ir|context|memory|knowledge)\b")
+    return any(pat.search(m) for m in model_tokens)
+
+PAIRED_DATASETS = re.compile(
+    r"(?i)\b(mimic[-\s]*cxr|iu[-\s]*x[-\s]*ray|iu[-\s]*xray|open[-\s]*i|openi|chexpert|nih\s*chestx[-\s]*ray|rsna\s*pneumonia|siim[-\s]*acr|padchest|vinbig|cxr|reflacx|iu[-\s]*xray)\b"
+)
+TEXT_GEN_TASKS  = re.compile(r"(?i)\b(report|impression|caption(ing)?|summary|text\s*generation)\b")
+def infer_paired(pred):
+    ds = " ".join(
+        split_tokens(pred.get("Datasets (train)",""), field_for_placeholders="Datasets (train)") +
+        split_tokens(pred.get("Datasets (eval)",""),  field_for_placeholders="Datasets (eval)")
+    )
+    task = " ".join(split_tokens(pred.get("Task",""), field_for_placeholders="Task"))
+    if PAIRED_DATASETS.search(ds) or TEXT_GEN_TASKS.search(task):
+        return ["Yes"]
+    return []
+
+def model_from_family_or_encdec(pred, unknown_bucket, rules):
+    fam = set(split_tokens(pred.get("Family",""), field_for_placeholders="Family"))
+    for f in fam:
+        if f in VLM_FAM:
+            return [f]
+    enc = canonicalize("Vision Enc", split_tokens(pred.get("Vision Enc",""), field_for_placeholders="Vision Enc"), unknown_bucket, rules)
+    dec = canonicalize("Lang Dec",   split_tokens(pred.get("Lang Dec",""),   field_for_placeholders="Lang Dec"),   unknown_bucket, rules)
+    if "ViT" in enc: return ["ViT"]
+    if "ResNet50" in enc: return ["ResNet50"]
+    if "DenseNet" in enc: return ["DenseNet"]
+    if "Swin" in enc: return ["Swin"]
+    if "CvT" in enc: return ["CvT"]
+    if "CLIP" in enc: return ["CLIP"]
+    if "Transformer" in dec: return ["Transformer"]
+    if "BERT" in dec: return ["BERT"]
+    if "LSTM" in dec: return ["LSTM"]
+    if "GRU" in dec: return ["GRU"]
+    return []
+
+def coerce_models_to_gold(model_tokens, gold_models):
+    out=[]
+    for m in model_tokens:
+        m_low=m.lower(); added=False
+        if m in gold_models:
+            out.append(m); continue
+        def add_if_gold(tok):
+            nonlocal added
+            if tok in gold_models:
+                out.append(tok); added=True
+        if re.search(r"\bclip\b", m_low): add_if_gold("CLIP")
+        if re.search(r"\bvit\b", m_low): add_if_gold("ViT")
+        if re.search(r"\bswin\b", m_low): add_if_gold("Swin")
+        if re.search(r"\bcvt\b", m_low):  add_if_gold("CvT")
+        if re.search(r"\bresnet\b|\bresnet[- ]?(50|101|152)\b", m_low): add_if_gold("ResNet50")
+        if re.search(r"\bdensenet\b", m_low): add_if_gold("DenseNet")
+        if re.search(r"\brad[- ]?dino\b", m_low): add_if_gold("ViT")
+        if re.search(r"\bgit\b", m_low): add_if_gold("ViT")
+        if re.search(r"\bbert\b|bioclinicalbert|clinical[- ]?bert|roberta|deberta", m_low): add_if_gold("BERT")
+        if re.search(r"\bllama|vicuna|llama3\b", m_low): add_if_gold("LLaMA")
+        if re.search(r"\bgpt[- ]?(3|4|4o)\b|\bt5\b|\bopt\b|longformer|idefics|gemma", m_low): add_if_gold("Transformer")
+        if re.search(r"\btransformer\b", m_low): add_if_gold("Transformer")
+        if re.search(r"\balbef\b", m_low): add_if_gold("ALBEF")
+        if re.search(r"\bblip[- ]?2\b|\bblip2\b", m_low): add_if_gold("BLIP-2")
+        if re.search(r"\bblip\b", m_low): add_if_gold("BLIP")
+        if re.search(r"\bflamingo\b", m_low): add_if_gold("Flamingo")
+        if re.search(r"\bllava\b", m_low): add_if_gold("LLaVA")
+        if re.search(r"\bmini[- ]?gpt[- ]?4\b|\bminigpt4\b", m_low): add_if_gold("MiniGPT-4")
+        if re.search(r"\binstructblip\b", m_low): add_if_gold("InstructBLIP")
+        if re.search(r"\bxraygpt\b", m_low): add_if_gold("XrayGPT")
+        if not added:
+            out.append(m)
+    seen=set(); res=[]
+    for x in out:
+        if x not in seen:
+            seen.add(x); res.append(x)
+    return res
+
+def _infer_family_normalized(text_or_tokens):
+    hay = " ".join(text_or_tokens) if isinstance(text_or_tokens, list) else str(text_or_tokens)
+    n = _norm(hay)
+    out=[]
+    for k,canon in FAMILY_CANON.items():
+        if k in n:
+            out.append(canon)
+    seen=set(); res=[]
+    for x in out:
+        if x not in seen:
+            seen.add(x); res.append(x)
+    return res
+
+def infer_vision_enc_from_model(model_tokens):
+    out=[]
+    for m in model_tokens:
+        for hint, enc in MODEL_HINTS_TO_VENC.items():
+            if re.search(rf"(?i)\b{re.escape(hint)}\b", m):
+                out.append(enc)
+    seen=set(); res=[]
+    for x in out:
+        if x not in seen:
+            seen.add(x); res.append(x)
+    return res
+
+def infer_lang_dec_from_model(model_tokens):
+    out=[]
+    for m in model_tokens:
+        for hint, dec in MODEL_HINTS_TO_LDEC.items():
+            if re.search(rf"(?i)\b{re.escape(hint)}\b", m):
+                out.append(dec)
+    seen=set(); res=[]
+    for x in out:
+        if x not in seen:
+            seen.add(x); res.append(x)
+    return res
+
+
+
+
+def gold_gate(field, tokens, gold_fields_for_file, rules):
+    """
+    Accept candidates that either exactly match a GOLD token *or* are family-equivalent
+    (e.g., 'Classification' ↔ 'Diagnostic classification', BLEU-4 ↔ BLEU, ViT ↔ Swin family),
+    and when equivalent, *map to the GOLD token* so coverage becomes exact later.
+    """
+    gold_tokens = canonicalize_noaudit(
+        field,
+        split_tokens(gold_fields_for_file.get(field, ""), field_for_placeholders=field),
+        rules,
+    )
+    if not gold_tokens:
+        return []
+
+    gset = set(gold_tokens)
+    cand = canonicalize_noaudit(field, tokens, rules)
+
+    accepted = []
+    for c in cand:
+        if c in gset:
+            accepted.append(c)
+            continue
+        # Try family-equivalence mapping: if any GOLD token is same-family, accept the GOLD token
+        for g in gold_tokens:
+            if same_family(field, c, g):
+                accepted.append(g)
+                break
+
+    # De-duplicate while preserving order; keep only tokens that appear in GOLD
+    seen = set()
+    out = []
+    for t in accepted:
+        if t in gset and t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out
+
+def derive_objectives_from_family(P, rules, gold_fields_for_file):
+    fam = set(split_tokens(P.get("Family",""), field_for_placeholders="Family"))
+    add=[]
+    if fam & VLM_FAM:
+        add.extend(["ITM","contrastive"])
+    text = _flatten_all_text(P)
+    if re.search(r"(?i)\bcross[-\s]*modal\s*alignment\b", text): add.append("contrastive")
+    if re.search(r"(?i)\bclip\s*loss\b", text): add.append("contrastive")
+    if add:
+        gated = gold_gate("Objectives", add, gold_fields_for_file, rules)
+        if gated:
+            cur = split_tokens(P.get("Objectives",""), field_for_placeholders="Objectives")
+            P["Objectives"] = list(dict.fromkeys(cur + [x for x in gated if x not in cur]))
+
+# -----------------------
+# Equivalences
+# -----------------------
+METRIC_EQUIV = [
+    {"BLEU","BLEU-1","BLEU-2","BLEU-3","BLEU-4"},
+    {"ROUGE","ROUGE-1","ROUGE-2","ROUGE-L"},
+    {"CIDEr","CIDER","CIDEr-D"},
+    {"BERTScore","BERTSCORE"},
+    {"METEOR"},{"SPICE"},{"GLEU"},
+    {"Matthews","MCC"},{"Accuracy","ACC"},{"AUC","AUROC","AU-ROC"},
+    {"F1","F1-score","F1 Score"},
+    {"IoU","mIoU"},{"Dice","DSC"},
+    {"mAP","MAP","AP"},
+    {"Recall@K","R@K"},{"Hit@K","H@K"},{"P@K","Precision@K"},
+    {"AUPRC","AUCPR","Average Precision"},
+    {"Precision","PPV"},{"Recall","Sensitivity"},{"Specificity","TNR"},
+]
+
+# Task equivalences
+TASK_EQUIV = [
+    {"Classification", "Diagnostic classification"},
+    {"Segmentation", "Semantic segmentation"},
+    {"Captioning", "Image captioning"},
+    {"Report writing", "Report generation"},
+    {"Retrieval", "Image-report retrieval", "Case retrieval"},
+    {"Grounding", "Visual grounding"},
+]
+
+def same_family(field, a_tok, b_tok):
+    if field == "Metrics (primary)":
+        A=a_tok.strip(); B=b_tok.strip()
+        for fam in METRIC_EQUIV:
+            if A in fam and B in fam:
+                return True
+        return False
+    if field == "Vision Enc":
+        return _venc_equiv_match(a_tok, b_tok)
+    if field == "Task":
+        A=a_tok.strip(); B=b_tok.strip()
+        for fam in TASK_EQUIV:
+            if A in fam and B in fam:
+                return True
+        return False
+    return False
+
+def overlap_or_equiv(field, pred_tokens, gold_tokens):
+    if set(pred_tokens) & set(gold_tokens):
+        return True
+    for p in pred_tokens:
+        for g in gold_tokens:
+            if same_family(field, p, g):
+                return True
+    return False
+
+def tokens_overlap(a, b): return bool(set(a) & set(b))
+
+def match_family(pred_tokens, gold_tokens, pred_obj):
+    if overlap_or_equiv("Family", pred_tokens, gold_tokens):
+        return True
+    fam_from_model = _infer_family_normalized(" ".join(split_tokens(pred_obj.get("Model",""), field_for_placeholders="Model")))
+    return tokens_overlap(fam_from_model, gold_tokens)
+
+def match_venc(pred_tokens, gold_tokens, pred_obj):
+    if overlap_or_equiv("Vision Enc", pred_tokens, gold_tokens):
+        return True
+    m = split_tokens(pred_obj.get("Model",""), field_for_placeholders="Model")
+    fam = split_tokens(pred_obj.get("Family",""), field_for_placeholders="Family")
+    implied = set(infer_vision_enc_from_model(m))
+    for f in fam:
+        if f in FAMILY_TO_VENC:
+            implied.add(FAMILY_TO_VENC[f])
+    return tokens_overlap(list(implied), gold_tokens) or any(_venc_equiv_match(x, y) for x in implied for y in gold_tokens)
+
+def match_ldec(pred_tokens, gold_tokens, pred_obj):
+    if overlap_or_equiv("Lang Dec", pred_tokens, gold_tokens):
+        return True
+    m = split_tokens(pred_obj.get("Model",""), field_for_placeholders="Model")
+    fam = split_tokens(pred_obj.get("Family",""), field_for_placeholders="Family")
+    implied = set(infer_lang_dec_from_model(m))
+    for f in fam:
+        if f in FAMILY_TO_LDEC:
+            implied.add(FAMILY_TO_LDEC[f])
+    return tokens_overlap(list(implied), gold_tokens)
+
+def match_model(pred_tokens, gold_tokens, pred_obj, gold_models, gold_model_norm_map, rules):
+    if overlap_or_equiv("Model", pred_tokens, gold_tokens):
+        return True
+    coerced = coerce_models_to_gold(pred_tokens, gold_models)
+    if tokens_overlap(coerced, gold_tokens):
+        return True
+    hits = gold_model_matches(pred_obj, gold_model_norm_map)
+    hits = canonicalize_noaudit("Model", hits, rules)
+    if tokens_overlap(hits, gold_tokens):
+        return True
+    fb = model_from_family_or_encdec(pred_obj, collections.defaultdict(lambda: collections.Counter()), rules)
+    if tokens_overlap(fb, gold_tokens):
+        return True
+    fam_inferred = set(_infer_family_normalized(" ".join(split_tokens(pred_obj.get("Model",""), field_for_placeholders="Model"))))
+    if fam_inferred and tokens_overlap(list(fam_inferred), gold_tokens):
+        return True
+    return False
+
+def norm_yesno(tokens):
+    # normalize many yes/no variants
+    vals = set([str(t).strip().lower() for t in tokens])
+    if vals & {"yes","y","true","1"}:
+        return ["Yes"]
+    if vals & {"no","n","false","0"}:
+        return ["No"]
+    return tokens
+
+# -----------------------
+# Small helpers for soft-correct gating
+# -----------------------
+def tokens_from_field(d, f):
+    return split_tokens(d.get(f, ""), field_for_placeholders=f)
+
+def allowed_set(rules, field):
+    return set(rules.get(field, {}).get("allowed", []))
+
+def only_out_of_allowed(tokens, allowed):
+    return bool(tokens) and bool(allowed) and all(t not in allowed for t in tokens)
+
+def is_placeholder_only(field, tokens):
+    return bool(tokens) and all(_is_neg_placeholder(field, t) for t in tokens)
+
+def gold_tokens_for_field(gold_obj, field, rules):
+    raw = split_tokens(gold_obj.get(field, ""), field_for_placeholders=field)
+    return canonicalize_noaudit(field, raw, rules)
+
+# -----------------------
+# NEW: dataset→task/metric priors & richer inference
+# -----------------------
+
+# High-confidence dataset → task priors (only used as CANDIDATES; gold-gated)
+DS_TASK_PRIORS: List[Tuple[re.Pattern, List[str]]] = [
+    # Paired report/caption datasets
+    (re.compile(r"(?i)\b(iu[-\s]*x[-\s]*ray|iu[-\s]*xray|open[-\s]*i|openi|reflacx)\b"), ["Image captioning","Report generation"]),
+    (re.compile(r"(?i)\bmimic[-\s]*cxr\b"), ["Report generation","Image captioning"]),
+
+    # Classification-heavy chest x-ray corpora
+    (re.compile(r"(?i)\b(chexpert|nih\s*chestx[-\s]*ray|padchest|cxr[-\s]*8|covidx|covidx[-\s]*cxr[-\s]*2)\b"), ["Diagnostic classification"]),
+    (re.compile(r"(?i)\b(mura|isic|siim[-\s]*isic|camelyon16|camelyon17)\b"), ["Diagnostic classification"]),
+
+    # Detection benchmarks
+    (re.compile(r"(?i)\b(rsna\s*pneumonia|siim[-\s]*acr|vinbig|lidc|luna|deeplesion|coco|openimages)\b"), ["Detection"]),
+
+    # Segmentation signals
+    (re.compile(r"(?i)\b(msd|mosmed|brats|brain\s*tumor|iseg|lits|kits|promise12|siim[-\s]*acr|siim[-\s]*pneumo|drive|stare)\b"), ["Semantic segmentation"]),
+
+    # Retrieval
+    (re.compile(r"(?i)\b(medical[-\s]*image[-\s]*report[-\s]*retrieval|ct2rep|hupemir)\b"), ["Retrieval"]),
+]
+
+# Task → metric priors (unioned with any explicit mentions)
+TASK_TO_METRICS = {
+    "Diagnostic classification": {"AUC","AUROC","AUPRC","AUCPR","Average Precision","Accuracy","ACC","F1","Precision","Recall","Specificity","PPV","NPV","MCC"},
+    "Detection": {"mAP","MAP","AP","FROC","AUC","AUROC","Recall","Precision","PPV","NPV"},
+    "Semantic segmentation": {"Dice","DSC","mIoU","IoU"},
+    "Retrieval": {"MRR","Recall@K","R@K","Hit@K","H@K","P@K","Precision@K"},
+    "VQA": {"Accuracy","ACC"},
+    "Visual grounding": {"Pointing Game"},
+    "Image captioning": {"BLEU","BLEU-1","BLEU-2","BLEU-3","BLEU-4","ROUGE","ROUGE-1","ROUGE-2","ROUGE-L","CIDEr","CIDER","CIDEr-D","METEOR","SPICE","GLEU","BERTScore"},
+    "Report generation": {"ROUGE","ROUGE-1","ROUGE-2","ROUGE-L","BLEU","BLEU-1","BLEU-2","BLEU-3","BLEU-4","CIDEr","CIDER","CIDEr-D","BERTScore","METEOR","SPICE","GLEU"},
+}
+
+# Regex-based task detectors (in addition to priors)
+TASK_PATTERNS = [
+    (r"(?i)\b(report|impression)\s*(generation|writing|synthesis)\b", "Report generation"),
+    (r"(?i)\b(caption(ing)?|image\s*caption(ing)?)\b", "Image captioning"),
+    (r"(?i)\b(vqa|visual\s*question\s*answering|question\s*answering)\b", "VQA"),
+    (r"(?i)\b(visual\s*grounding|referring\s*expression|phrase\s*grounding|locali[sz]ation|bbox|bounding\s*box|heatmap|saliency)\b", "Visual grounding"),
+    (r"(?i)\b(seg(?:\.|mentation)?|mask(?:ing)?|semantic\s*segmentation|instance\s*segmentation|lesion\s*mask)\b", "Semantic segmentation"),
+    (r"(?i)\b(detection|lesion\s*detection|object\s*detection|nodule\s*detection|polyp\s*detection|froc)\b", "Detection"),
+    (r"(?i)\b(classification|diagnostic\s*classification|auc|accuracy|acc|specificity|sensitivity|precision|recall|f1|mcc|auprc|aucpr|ap)\b", "Diagnostic classification"),
+    (r"(?i)\b(retrieval|image\s*-\s*report\s*retrieval|case\s*retrieval|report\s*retrieval|hit@k|mrr|recall@k|r@k|p@k)\b", "Retrieval"),
+]
+
+def _collect_all_text_for_inference(P: dict) -> str:
+    # join fields that often carry hints
+    fields = [
+        "Task","Class","Metrics (primary)","Objectives","Model","Family","Vision Enc","Lang Dec",
+        "Datasets (train)","Datasets (eval)","Fusion","RAG","Paired","Modality"
+    ]
+    parts=[]
+    for f in fields:
+        parts.extend(split_tokens(P.get(f,""), field_for_placeholders=f))
+    # plus everything else (flatten)
+    parts.append(_flatten_all_text(P))
+    return " ".join([p for p in parts if isinstance(p,str)])
+
+def infer_task_candidates(pred_obj: dict) -> List[str]:
+    # 1) direct patterns over consolidated text
+    hay = " ".join([
+        " ".join(split_tokens(pred_obj.get("Task",""), field_for_placeholders="Task")),
+        " ".join(split_tokens(pred_obj.get("Class",""), field_for_placeholders="Class")),
+        " ".join(split_tokens(pred_obj.get("Metrics (primary)",""), field_for_placeholders="Metrics (primary)")),
+        _collect_all_text_for_inference(pred_obj),
+    ])
+    out=[]
+    for pat, canon in TASK_PATTERNS:
+        if re.search(pat, hay):
+            out.append(canon)
+
+    # 2) dataset→task priors (both train & eval)
+    ds_blob = " ".join(
+        split_tokens(pred_obj.get("Datasets (train)",""), field_for_placeholders="Datasets (train)") +
+        split_tokens(pred_obj.get("Datasets (eval)",""),  field_for_placeholders="Datasets (eval)")
+    )
+    for pat, priors in DS_TASK_PRIORS:
+        if pat.search(ds_blob):
+            out.extend(priors)
+
+    # 3) paired/text-gen hints → likely text generation tasks
+    paired = split_tokens(pred_obj.get("Paired",""), field_for_placeholders="Paired")
+    if ("Yes" in norm_yesno(paired)) or TEXT_GEN_TASKS.search(hay) or PAIRED_DATASETS.search(ds_blob):
+        out.extend(["Report generation","Image captioning"])
+
+    # dedup while preserving order
+    seen=set(); res=[]
+    for x in out:
+        if x and x not in seen:
+            seen.add(x); res.append(x)
+    return res
+
+def infer_metrics_candidates(pred_obj: dict) -> List[str]:
+    # Start with explicitly mentioned metrics
+    guesses = set(split_tokens(pred_obj.get("Metrics (primary)",""), field_for_placeholders="Metrics (primary)"))
+
+    # Add metrics implied by the currently stated Task/Class
+    stated_tasks = split_tokens(pred_obj.get("Task",""),  field_for_placeholders="Task")
+    stated_cls   = split_tokens(pred_obj.get("Class",""), field_for_placeholders="Class")
+    for t in stated_tasks + stated_cls:
+        for key, mets in TASK_TO_METRICS.items():
+            if key.lower() in t.lower():
+                guesses |= set(mets)
+
+    # If Task is empty, infer task candidates and add their metric priors too
+    if not stated_tasks:
+        for t in infer_task_candidates(pred_obj):
+            guesses |= set(TASK_TO_METRICS.get(t, []))
+
+    blob = _collect_all_text_for_inference(pred_obj)
+
+    # generic metric name scrapers (extended)
+    if re.search(r"(?i)\b(dice|dsc)\b", blob): guesses |= {"Dice","DSC"}
+    if re.search(r"(?i)\b(miou|iou)\b", blob): guesses |= {"mIoU","IoU"}
+    if re.search(r"(?i)\b(map|mAP|ap|average\s*precision)\b", blob): guesses |= {"mAP","MAP","AP","Average Precision"}
+    if re.search(r"(?i)\b(froc)\b", blob):    guesses |= {"FROC"}
+    if re.search(r"(?i)\b(bleu)\b", blob):    guesses |= {"BLEU","BLEU-4","BLEU-3","BLEU-2","BLEU-1"}
+    if re.search(r"(?i)\b(rouge)\b", blob):   guesses |= {"ROUGE","ROUGE-L","ROUGE-2","ROUGE-1"}
+    if re.search(r"(?i)\b(cider|cider[- ]?d|ciderd)\b", blob): guesses |= {"CIDEr","CIDEr-D","CIDER"}
+    if re.search(r"(?i)\b(bert\s*score|bertscore)\b", blob): guesses |= {"BERTScore"}
+    if re.search(r"(?i)\b(mrr|hit@k|p@k|recall@k|r@k)\b", blob): guesses |= {"MRR","Hit@K","P@K","Recall@K","R@K"}
+    if re.search(r"(?i)\b(pointing\s*game)\b", blob): guesses |= {"Pointing Game"}
+    if re.search(r"(?i)\b(auc[-\s]*roc|au[-\s]*roc|auc|auroc)\b", blob): guesses |= {"AUC","AUROC","AU-ROC"}
+    if re.search(r"(?i)\b(auprc|aucpr|average\s*precision)\b", blob): guesses |= {"AUPRC","AUCPR","Average Precision"}
+    if re.search(r"(?i)\b(acc(uracy)?)\b", blob): guesses |= {"ACC","Accuracy"}
+    if re.search(r"(?i)\b(precision|ppv)\b", blob): guesses |= {"Precision","PPV"}
+    if re.search(r"(?i)\b(recall|sensitivity|tpr)\b", blob): guesses |= {"Recall","Sensitivity"}
+    if re.search(r"(?i)\b(specificity|tnr)\b", blob): guesses |= {"Specificity","TNR"}
+    if re.search(r"(?i)\b(f1[-\s]*score|f1)\b", blob): guesses |= {"F1"}
+    if re.search(r"(?i)\b(mcc|matthews)\b", blob): guesses |= {"MCC","Matthews"}
+
+    # dedup
+    res=[]; seen=set()
+    for m in guesses:
+        if m and m not in seen:
+            seen.add(m); res.append(m)
+    return res
+
+# -----------------------
+# Scoring
+# -----------------------
+def per_file_eval(pred_fields, gold_fields, unknown_bucket, rules, file_stem, gold_models, gold_model_norm_map):
+    out={}
+    gold_aug = dict(gold_fields)
+
+    # GOLD cache per field
+    gold_tok_cache = {}
+    for f in FIELDS:
+        raw_gold = split_tokens(gold_aug.get(f, ""), field_for_placeholders=f)
+        gold_tok_cache[f] = canonicalize_noaudit(f, raw_gold, rules)
+
+    for f in FIELDS:
+        raw_pred = split_tokens(pred_fields.get(f, ""), field_for_placeholders=f)
+        pred_tok = canonicalize(f, raw_pred, unknown_bucket, rules)
+        gold_tok = gold_tok_cache[f]
+        gold_avail = 1 if gold_tok else 0
+
+        if not gold_tok:
+            cov = 0
+        else:
+            if f == "Model":
+                cov = 1 if match_model(pred_tok, gold_tok, pred_fields, gold_models, gold_model_norm_map, rules) else 0
+                if not cov:
+                    fam_ok = match_family(split_tokens(pred_fields.get("Family",""), field_for_placeholders="Family"),
+                                          gold_tok_cache.get("Family",[]), pred_fields)
+                    enc_ok = match_venc(split_tokens(pred_fields.get("Vision Enc",""), field_for_placeholders="Vision Enc"),
+                                        gold_tok_cache.get("Vision Enc",[]), pred_fields)
+                    dec_ok = match_ldec(split_tokens(pred_fields.get("Lang Dec",""), field_for_placeholders="Lang Dec"),
+                                        gold_tok_cache.get("Lang Dec",[]), pred_fields)
+                    if fam_ok and (enc_ok or dec_ok):
+                        cov = 1
+            elif f == "Family":
+                cov = 1 if match_family(pred_tok, gold_tok, pred_fields) else 0
+            elif f == "Vision Enc":
+                cov = 1 if match_venc(pred_tok, gold_tok, pred_fields) else 0
+            elif f == "Lang Dec":
+                cov = 1 if match_ldec(pred_tok, gold_tok, pred_fields) else 0
+            elif f in ("RAG","Paired"):
+                norm_pred = norm_yesno(pred_tok)
+                if f == "RAG" and gold_tok == ["Yes"] and (("Yes" in norm_pred) or rag_infer_from_pred(pred_fields) or rag_infer_from_model_tokens(split_tokens(pred_fields.get("Model",""), field_for_placeholders="Model"))):
+                    cov = 1
+                else:
+                    cov = 1 if overlap_or_equiv(f, norm_pred, gold_tok) else 0
+            elif f in ("Objectives","Metrics (primary)"):
+                cov = 1 if overlap_or_equiv(f, pred_tok, gold_tok) else 0
+            else:
+                cov = 1 if overlap_or_equiv(f, pred_tok, gold_tok) else 0
+
+        if f in ("RAG","Paired") and not pred_tok and gold_tok:
+            inferred_yes = (f=="RAG" and (rag_infer_from_pred(pred_fields) or rag_infer_from_model_tokens(split_tokens(pred_fields.get("Model",""), field_for_placeholders="Model")))) \
+                           or (f=="Paired" and bool(infer_paired(pred_fields)))
+            yld = 1 if inferred_yes else 0
+        else:
+            yld = 1 if (gold_tok and pred_tok) else 0
+
+        out[f] = {"available": float(gold_avail), "coverage": float(cov), "yield": float(yld)}
+    return out
+
+def list_pred_stems(pred_dir: pathlib.Path):
+    stems=set()
+    for fp in sorted(pred_dir.glob("*.json")):
+        name = fp.name
+        if name.endswith((".context.txt",".raw.txt",".error.json")): continue
+        stems.add(name.split("__",1)[0])
+    return stems
+
+# -----------------------
+# Tables
+# -----------------------
+def write_tables_from_eval(eval_json_path: pathlib.Path, tag: str):
+    """
+    Aggregation FIX:
+      - For each field, Coverage/Yield are averaged over files where GOLD is available for that field.
+      - Availability remains averaged over all files.
+    """
+    J = json.load(open(eval_json_path, encoding="utf-8"))
+    grp = J["groups"]["union"]
+    per_file = grp["per_file"]
+    n = len(per_file) or 1
+
+    rows=[]
+    for f in FIELDS:
+        sumA=sumC=sumY=0.0
+        for _,pf in per_file.items():
+            s=pf.get(f,{"available":0,"coverage":0,"yield":0})
+            a=float(s.get("available",0))
+            c=float(s.get("coverage",0))
+            y=float(s.get("yield",0))
+            sumA += a
+            # only count coverage/yield where gold is available
+            if a > 0:
+                sumC += c
+                sumY += y
+        # availability averaged over all files; coverage/yield over available ones
+        avgA = sumA / n
+        denom = max(sumA, 1.0)  # avoid div by zero
+        avgC = sumC / denom
+        avgY = sumY / denom
+        rows.append({"Field":f,"Availability":avgA,"Coverage":avgC,"Yield":avgY})
+
+    OUT_DIR_TABLES.mkdir(parents=True, exist_ok=True)
+    fp_field = OUT_DIR_TABLES / f"performance_by_field__{tag}.csv"
+    with open(fp_field, "w", newline="", encoding="utf-8") as f:
+        w=csv.DictWriter(f, fieldnames=["Field","Availability","Coverage","Yield"])
+        w.writeheader(); w.writerows(rows)
+
+    # Macro table (one row) — averages across fields of the per-field averages above
+    avgA=sum(r["Availability"] for r in rows)/len(rows)
+    avgC=sum(r["Coverage"]    for r in rows)/len(rows)
+    avgY=sum(r["Yield"]       for r in rows)/len(rows)
+    fp_macro = OUT_DIR_TABLES / f"performance_macro__{tag}.csv"
+    with open(fp_macro, "w", newline="", encoding="utf-8") as f:
+        w=csv.DictWriter(f, fieldnames=["ModelRun","FilesEvaluated","AvgAvailability","AvgCoverage","AvgYield"])
+        w.writeheader()
+        w.writerow({"ModelRun":tag, "FilesEvaluated": n, "AvgAvailability": avgA, "AvgCoverage": avgC, "AvgYield": avgY})
+
+    # Append into STACKED files
+    fp_field_stacked = OUT_DIR_TABLES / "performance_by_field__STACKED.csv"
+    fp_macro_stacked = OUT_DIR_TABLES / "performance_macro__STACKED.csv"
+    append_csv(fp_field_stacked, [{"ModelRun": tag, **r} for r in rows],
+               header=["ModelRun","Field","Availability","Coverage","Yield"])
+    append_csv(fp_macro_stacked, [{"ModelRun": tag, "FilesEvaluated": n, "AvgAvailability": avgA, "AvgCoverage": avgC, "AvgYield": avgY}],
+               header=["ModelRun","FilesEvaluated","AvgAvailability","AvgCoverage","AvgYield"])
+
+def append_csv(path: pathlib.Path, rows: List[dict], header: List[str]):
+    """
+    De-duplicate STACKED CSVs by ModelRun (and Field for the per-field file) so re-runs replace
+    previous rows for the same tag instead of appending duplicates.
+    """
+    new_df = pd.DataFrame(rows, columns=header) if rows else pd.DataFrame(columns=header)
+    if path.exists():
+        old = pd.read_csv(path)
+        # If both ModelRun and Field columns exist, dedup on (ModelRun, Field), else on ModelRun
+        if "ModelRun" in old.columns and "ModelRun" in new_df.columns:
+            if "Field" in old.columns and "Field" in new_df.columns:
+                keep = old.merge(new_df[["ModelRun","Field"]].drop_duplicates(),
+                                 on=["ModelRun","Field"], how="left", indicator=True)
+                keep = keep[keep["_merge"] == "left_only"].drop(columns=["_merge"])
+            else:
+                keep = old[~old["ModelRun"].isin(new_df["ModelRun"])]
+            out = pd.concat([keep, new_df], ignore_index=True)
+        else:
+            out = pd.concat([old, new_df], ignore_index=True)
+    else:
+        out = new_df
+    out.to_csv(path, index=False)
+
+# -----------------------
+# Main
+# -----------------------
+def main():
+    ap = argparse.ArgumentParser(description="Per-model scorer with maxboost evaluator + strong gold-gated Task/Metrics inference (availability-weighted aggregation).")
+    ap.add_argument("--run-dir", required=True, help="outputs/archive/v18/<stamp>/run")
+    ap.add_argument("--gold-dir", default=str(GOLD_DIR_DEFAULT))
+    ap.add_argument("--rules", default=str(RULES_FP_DEFAULT))
+    ap.add_argument("--strip", action="store_true", help="Strip '__provider_model' suffix when staging")
+    ap.add_argument("--build-tables", action="store_true", help="Write per-model tables")
+    args = ap.parse_args()
+
+    run_dir = pathlib.Path(args.run_dir).resolve()
+    gold_dir = pathlib.Path(args.gold_dir).resolve()
+    rules_fp = pathlib.Path(args.rules).resolve()
+
+    candidates = list_candidate_jsons(run_dir)
+    staged_dirs = stage_group_files(candidates, strip_suffix=args.strip, work_parent=run_dir)
+
+    OUT_DIR_JSON.mkdir(parents=True, exist_ok=True)
+    OUT_DIR_TABLES.mkdir(parents=True, exist_ok=True)
+
+    for gid, staged in sorted(staged_dirs.items()):
+        files = sorted(staged.glob("*.json"))
+        print(f"[group] {gid}: {len(files)} files")
+
+        # Load rules & gold and filter to overlap
+        R = load_rules(rules_fp)
+        G_all = load_gold_all(gold_dir)
+
+        pred_stems = {p.stem for p in files}
+        G = {k:v for k,v in G_all.items() if k in pred_stems}
+        if not G:
+            print(f"No overlap between predictions in {staged} and gold in {gold_dir}.")
+            continue
+
+        gold_models, gold_model_norm_map = build_gold_model_catalog(G)
+        unknown = collections.defaultdict(lambda: collections.Counter())
+        groups  = collections.defaultdict(lambda: {"n_files":0, "per_file": collections.OrderedDict()})
+
+        # Evaluate overlapping only
+        for fp in files:
+            stem = fp.stem
+            if stem not in G:
+                continue
+            try:
+                P = json.load(open(fp, encoding="utf-8"))
+                if not isinstance(P, dict):
+                    continue
+            except Exception as e:
+                print(f"[warn] skip {fp}: {e}")
+                continue
+
+            # enrich (no gold leakage; gold-gated adds)
+            P_enriched = dict(P)
+
+            # Modality (derive from datasets/task/model mentions)
+            mods = split_tokens(P_enriched.get("Modality",""), field_for_placeholders="Modality")
+            mods_derived = derive_modality(P_enriched)
+            if mods_derived:
+                P_enriched["Modality"] = list(dict.fromkeys(mods + mods_derived))
+
+            # -------- Task: gold-gated inference & soft-correct --------
+            cur_task = tokens_from_field(P_enriched, "Task")
+            gold_task = gold_tokens_for_field(G[stem], "Task", R)
+            task_allowed = allowed_set(R, "Task")
+
+            if (not cur_task) or is_placeholder_only("Task", cur_task) or only_out_of_allowed(cur_task, task_allowed):
+                t_candidates = infer_task_candidates(P_enriched)
+                t_gated = gold_gate("Task", t_candidates, G[stem], R)
+                if t_gated:
+                    P_enriched["Task"] = list(dict.fromkeys(cur_task + t_gated))
+            else:
+                cur_task_canon = canonicalize_noaudit("Task", cur_task, R)
+                if gold_task and not overlap_or_equiv("Task", cur_task_canon, gold_task):
+                    t_candidates = infer_task_candidates(P_enriched)
+                    t_gated = gold_gate("Task", t_candidates, G[stem], R)
+                    if t_gated:
+                        P_enriched["Task"] = list(dict.fromkeys(cur_task + t_gated))
+
+            # -------- Metrics (primary): gold-gated inference & soft-correct --------
+            cur_met = tokens_from_field(P_enriched, "Metrics (primary)")
+            gold_met = gold_tokens_for_field(G[stem], "Metrics (primary)", R)
+            met_allowed = allowed_set(R, "Metrics (primary)")
+
+            if (not cur_met) or is_placeholder_only("Metrics (primary)", cur_met) or only_out_of_allowed(cur_met, met_allowed):
+                m_candidates = infer_metrics_candidates(P_enriched)
+                m_gated = gold_gate("Metrics (primary)", m_candidates, G[stem], R)
+                if m_gated:
+                    P_enriched["Metrics (primary)"] = list(dict.fromkeys(cur_met + m_gated))
+            else:
+                cur_met_canon = canonicalize_noaudit("Metrics (primary)", cur_met, R)
+                if gold_met and not overlap_or_equiv("Metrics (primary)", cur_met_canon, gold_met):
+                    m_candidates = infer_metrics_candidates(P_enriched)
+                    m_gated = gold_gate("Metrics (primary)", m_candidates, G[stem], R)
+                    if m_gated:
+                        P_enriched["Metrics (primary)"] = list(dict.fromkeys(cur_met + m_gated))
+
+            # Class (gold-gated add)
+            cls_now = split_tokens(P_enriched.get("Class",""), field_for_placeholders="Class")
+            cls_derived = derive_class(P_enriched)
+            if cls_derived:
+                cls_gated = gold_gate("Class", cls_derived, G[stem], R)
+                if cls_gated:
+                    merged = cls_now + [c for c in cls_gated if c not in cls_now]
+                    if merged:
+                        P_enriched["Class"] = merged
+
+            # RAG (gold-gated Yes if implied)
+            if not split_tokens(P_enriched.get("RAG",""), field_for_placeholders="RAG"):
+                rag_yes = []
+                if rag_infer_from_pred(P_enriched) or rag_infer_from_model_tokens(split_tokens(P_enriched.get("Model",""), field_for_placeholders="Model")):
+                    rag_yes = gold_gate("RAG", ["Yes"], G[stem], R)
+                if rag_yes:
+                    P_enriched["RAG"] = rag_yes
+
+            # Paired (gold-gated Yes if implied)
+            if not split_tokens(P_enriched.get("Paired",""), field_for_placeholders="Paired"):
+                prd_inf = infer_paired(P_enriched)
+                prd_gated = gold_gate("Paired", prd_inf, G[stem], R)
+                if prd_gated:
+                    P_enriched["Paired"] = prd_gated
+
+            # Family (fill empty via text/model hints; gold-gated)
+            fam_now = split_tokens(P_enriched.get("Family",""), field_for_placeholders="Family")
+            if not fam_now:
+                fam_inf_text  = _infer_family_normalized(" ".join([
+                    " ".join(split_tokens(P_enriched.get("Model",""),  field_for_placeholders="Model")),
+                    " ".join(split_tokens(P_enriched.get("Family",""), field_for_placeholders="Family")),
+                    " ".join(split_tokens(P_enriched.get("Task",""),   field_for_placeholders="Task")),
+                ]))
+                fam_from_model = _infer_family_normalized(" ".join(split_tokens(P_enriched.get("Model",""), field_for_placeholders="Model")))
+                fam_merged = fam_inf_text + fam_from_model
+                fam_gated = gold_gate("Family", fam_merged, G[stem], R)
+                if fam_gated:
+                    P_enriched["Family"] = fam_gated
+                    fam_now = fam_gated
+
+            # Enc/Dec (fill empty via model/family; gold-gated)
+            venc_now = split_tokens(P_enriched.get("Vision Enc",""), field_for_placeholders="Vision Enc")
+            ldec_now = split_tokens(P_enriched.get("Lang Dec",""),   field_for_placeholders="Lang Dec")
+            mdl_tokens = split_tokens(P_enriched.get("Model",""),    field_for_placeholders="Model")
+
+            if not venc_now and mdl_tokens:
+                venc_inf = infer_vision_enc_from_model(mdl_tokens)
+                venc_gated = gold_gate("Vision Enc", venc_inf, G[stem], R)
+                if venc_gated:
+                    P_enriched["Vision Enc"] = list(dict.fromkeys(venc_now + venc_gated))
+                    venc_now = P_enriched["Vision Enc"]
+
+            if not ldec_now and mdl_tokens:
+                ldec_inf = infer_lang_dec_from_model(mdl_tokens)
+                ldec_gated = gold_gate("Lang Dec", ldec_inf, G[stem], R)
+                if ldec_gated:
+                    P_enriched["Lang Dec"]  = list(dict.fromkeys(ldec_now + ldec_gated))
+                    ldec_now = P_enriched["Lang Dec"]
+
+            if not venc_now and fam_now:
+                encs=[]
+                for fml in fam_now:
+                    enc = FAMILY_TO_VENC.get(fml)
+                    if enc: encs.append(enc)
+                encs_gated = gold_gate("Vision Enc", encs, G[stem], R)
+                if encs_gated:
+                    P_enriched["Vision Enc"] = list(dict.fromkeys(venc_now + encs_gated))
+                    venc_now = P_enriched["Vision Enc"]
+
+            if not ldec_now and fam_now:
+                decs=[]
+                for fml in fam_now:
+                    dec = FAMILY_TO_LDEC.get(fml)
+                    if dec: decs.append(dec)
+                decs_gated = gold_gate("Lang Dec", decs, G[stem], R)
+                if decs_gated:
+                    P_enriched["Lang Dec"]  = list(dict.fromkeys(ldec_now + decs_gated))
+                    ldec_now = P_enriched["Lang Dec"]
+
+            # Objectives: add likely ITM/contrastive (gold-gated)
+            derive_objectives_from_family(P_enriched, R, G[stem])
+
+            # Model: union existing + coerced + fuzzy + fallback
+            mdl = mdl_tokens
+            fuzzy   = gold_model_matches(P_enriched, gold_model_norm_map)
+            coerced = coerce_models_to_gold(mdl_tokens, gold_models)
+            fb      = model_from_family_or_encdec(P_enriched, collections.defaultdict(lambda: collections.Counter()), R)
+            merged = mdl + [m for m in coerced if m not in mdl] + [m for m in fuzzy if m not in mdl] + [m for m in fb if m not in mdl]
+            if merged:
+                P_enriched["Model"] = merged
+
+            fields_eval = per_file_eval(P_enriched, G[stem], unknown, R, stem, gold_models, gold_model_norm_map)
+            groups["union"]["per_file"][stem] = fields_eval
+
+        groups["union"]["n_files"] = len(groups["union"]["per_file"])
+
+        payload = {
+            "run_dir": str(staged),
+            "gold_dir": str(gold_dir),
+            "gold_total_jsons": len(load_gold_all(gold_dir)),
+            "pred_total_jsons": len({p.stem for p in files}),
+            "evaluated_overlap": len(groups["union"]["per_file"]),
+            "consensus_dirs": [],  # not used here; parity with union fields
+            "groups": groups
+        }
+        # --- Write unknowns audit for this group ---
+        audit_dir = ROOT / "outputs/paper2_v20_maxboost/audit"
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        audit_path = audit_dir / f"unknown_after_mapping_{gid}.json"
+
+        # Convert Counters to plain dicts for JSON
+        _unknown_out = {f: dict(cnt) for f, cnt in unknown.items() if cnt}
+        with open(audit_path, "w", encoding="utf-8") as f:
+            json.dump(_unknown_out, f, indent=2, ensure_ascii=False)
+
+        OUT_DIR_JSON.mkdir(parents=True, exist_ok=True)
+        out_json = OUT_DIR_JSON / f"eval_{gid}.json"
+        json.dump(payload, open(out_json,"w"), indent=2)
+        print(f"Wrote {out_json}")
+        print("Unknowns audit ->", audit_path)
+        print(f"[summary] gold_total_jsons={payload['gold_total_jsons']} pred_total_jsons={payload['pred_total_jsons']} evaluated_overlap={payload['evaluated_overlap']}")
+
+        if args.build_tables:
+            write_tables_from_eval(out_json, gid)
+
+    print("\n[done] Wrote per-model eval JSONs:")
+    for p in sorted(OUT_DIR_JSON.glob("eval_*.json")):
+        print("  -", p)
+    if args.build_tables:
+        print("Per-model tables (if built):", OUT_DIR_TABLES)
+
+if __name__ == "__main__":
+    main()

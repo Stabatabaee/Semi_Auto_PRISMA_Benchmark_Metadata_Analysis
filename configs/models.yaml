@@ -1,0 +1,14 @@
+openai:
+  - id: gpt-4o
+    label: GPT-4o
+  - id: o4-mini
+    label: o4-mini
+anthropic:
+  - id: claude-3-haiku-20240307
+    label: Claude 3 Haiku
+huggingface:
+  - id: TinyLlama/TinyLlama-1.1B-Chat-v1.0
+    label: TinyLlama 1.1B
+    dtype: auto
+    device: auto
+    load_8bit: false

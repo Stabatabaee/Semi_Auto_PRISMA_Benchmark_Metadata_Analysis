@@ -1,0 +1,18 @@
+{
+  "File": "Automatic_Report_Generation_for_Chest_X-Ray_Images_via_Adversarial_Reinforcement_Learning",
+  "Modality": "X-Ray",
+  "Datasets (train)": "IU X-ray, MIMIC-CXR, NIH ChestX-ray14",
+  "Datasets (eval)": "IU X-ray, MIMIC-CXR, NIH ChestX-ray14",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "TrMRG",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LSTM, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

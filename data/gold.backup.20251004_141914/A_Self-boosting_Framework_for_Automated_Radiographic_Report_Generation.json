@@ -1,0 +1,18 @@
+{
+  "File": "A_Self-boosting_Framework_for_Automated_Radiographic_Report_Generation",
+  "Modality": "X-Ray",
+  "Datasets (train)": "IU X-ray",
+  "Datasets (eval)": "IU X-ray",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "CXR-IRGen",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CNN",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "ITM, coverage",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

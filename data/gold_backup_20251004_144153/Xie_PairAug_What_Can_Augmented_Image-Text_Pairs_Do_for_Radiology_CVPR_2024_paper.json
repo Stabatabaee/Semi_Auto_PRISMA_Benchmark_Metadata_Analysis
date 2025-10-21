@@ -1,0 +1,18 @@
+{
+  "File": "Xie_PairAug_What_Can_Augmented_Image-Text_Pairs_Do_for_Radiology_CVPR_2024_paper",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CXR-RePaiR, CheXpert, MIMIC-CXR",
+  "Datasets (eval)": "CXR-RePaiR, CheXpert, MIMIC-CXR",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "CXR-IRGen",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

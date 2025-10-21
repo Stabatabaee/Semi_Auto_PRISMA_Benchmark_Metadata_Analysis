@@ -1,0 +1,32 @@
+{
+  "files.watcherExclude": {
+    "**/.git/objects/**": true,
+    "**/.git/subtree-cache/**": true,
+    "**/node_modules/**": true,
+
+    // Python / Jupyter
+    "**/.venv/**": true,
+    "**/__pycache__/**": true,
+    "**/.ipynb_checkpoints/**": true,
+
+    // Your paper2 project heavy dirs
+    "**/paper2-multi-llm-benchmark/index/**": true,
+    "**/paper2-multi-llm-benchmark/outputs/**": true,
+    "**/paper2-multi-llm-benchmark/data/pdfs/**": true,
+    "**/paper2-multi-llm-benchmark/data/snippets/**": true,
+    "**/paper2-multi-llm-benchmark/data/gold/**": true,
+    "**/paper2-multi-llm-benchmark/data/masks/**": true,
+
+    // Global caches
+    "**/.cache/huggingface/**": true,
+    "**/.cache/torch/**": true
+  },
+  "search.exclude": {
+    "**/node_modules/**": true,
+    "**/.venv/**": true,
+    "**/__pycache__/**": true,
+    "**/.ipynb_checkpoints/**": true,
+    "**/outputs/**": true,
+    "**/index/**": true
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "File": "s11280-024-01315-x",
+  "Modality": "X-Ray, CT",
+  "Datasets (train)": "IU X-ray, mimic-cxr",
+  "Datasets (eval)": "IU X-ray, mimic-cxr",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "Flamingo, LLaVA",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CLIP",
+  "Lang Dec": "BERT, GPT-3, LLaMA, Transformer",
+  "Fusion": "cross-attention, co-attention",
+  "Objectives": "contrastive",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

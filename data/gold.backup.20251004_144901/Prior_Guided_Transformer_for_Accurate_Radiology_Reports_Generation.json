@@ -1,0 +1,18 @@
+{
+  "File": "Prior_Guided_Transformer_for_Accurate_Radiology_Reports_Generation",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CXR-RePaiR, CheXpert, IU X-ray, MIMIC-CXR",
+  "Datasets (eval)": "CXR-RePaiR, CheXpert, IU X-ray, MIMIC-CXR",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "TrMRG",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LSTM, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

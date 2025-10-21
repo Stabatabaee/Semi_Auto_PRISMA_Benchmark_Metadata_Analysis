@@ -1,0 +1,18 @@
+{
+  "File": "1-s2.0-S093336572200046X-main",
+  "Modality": "X-Ray, CT",
+  "Datasets (train)": "Not reported",
+  "Datasets (eval)": "Not reported",
+  "Paired": "Not reported",
+  "VLM?": "Not reported",
+  "Model": "Transformer, LSTM, CNN",
+  "Family": "Not reported",
+  "Class": "CNN + Transformer",
+  "Task": "report-generation",
+  "Vision Enc": "CNN",
+  "Lang Dec": "Transformer, LSTM",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

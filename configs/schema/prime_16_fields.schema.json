@@ -1,0 +1,35 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://example.org/schema/prime_16_fields.schema.json",
+    "title": "PRIME 16-Field Extraction",
+    "type": "object",
+    "required": [
+      "File", "Modality", "Datasets (train)", "Datasets (eval)",
+      "Paired", "VLM?", "Model", "Family", "Class", "Task",
+      "Vision Enc", "Lang Dec", "Fusion", "Objectives", "RAG",
+      "Metrics (primary)"
+    ],
+    "properties": {
+      "File": { "type": "string", "minLength": 1 },
+      "Modality": {
+        "type": "string",
+        "description": "CT | CXR | MRI | multimodal | Not reported"
+      },
+      "Datasets (train)": { "type": "string" },
+      "Datasets (eval)": { "type": "string" },
+      "Paired": { "type": "string", "enum": ["Yes", "No", "Not reported"] },
+      "VLM?": { "type": "string", "enum": ["Yes", "No", "Not reported"] },
+      "Model": { "type": "string" },
+      "Family": { "type": "string" },
+      "Class": { "type": "string" },
+      "Task": { "type": "string" },
+      "Vision Enc": { "type": "string" },
+      "Lang Dec": { "type": "string" },
+      "Fusion": { "type": "string" },
+      "Objectives": { "type": "string" },
+      "RAG": { "type": "string", "enum": ["Yes", "No", "Not reported"] },
+      "Metrics (primary)": { "type": "string" }
+    },
+    "additionalProperties": false
+  }
+  

@@ -1,0 +1,18 @@
+{
+  "File": "TSGET_Two-Stage_Global_Enhanced_Transformer_for_Automatic_Radiology_Report_Generation",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CXR-RePaiR, CheXpert, IU X-ray, MIMIC-CXR, NIH ChestX-ray14, Open-i",
+  "Datasets (eval)": "CXR-RePaiR, CheXpert, IU X-ray, MIMIC-CXR, NIH ChestX-ray14, Open-i",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "TrMRG",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LSTM, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

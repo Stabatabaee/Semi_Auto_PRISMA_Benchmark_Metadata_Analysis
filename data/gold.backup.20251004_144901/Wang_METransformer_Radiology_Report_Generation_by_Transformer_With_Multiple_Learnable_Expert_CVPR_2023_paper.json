@@ -1,0 +1,18 @@
+{
+  "File": "Wang_METransformer_Radiology_Report_Generation_by_Transformer_With_Multiple_Learnable_Expert_CVPR_2023_paper",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CXR-RePaiR, CheXpert, IU X-ray, MIMIC-CXR",
+  "Datasets (eval)": "CXR-RePaiR, CheXpert, IU X-ray, MIMIC-CXR",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "TrMRG",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "BERT, GPT-2, GRU, LSTM, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

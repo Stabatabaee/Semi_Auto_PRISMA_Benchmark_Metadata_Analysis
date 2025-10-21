@@ -1,0 +1,18 @@
+{
+  "File": "S3-Net_A_Self-Supervised_Dual-Stream_Network_for_Radiology_Report_Generation",
+  "Modality": "X-Ray",
+  "Datasets (train)": "IU X-ray, MIMIC-CXR, NIH ChestX-ray14",
+  "Datasets (eval)": "IU X-ray, MIMIC-CXR, NIH ChestX-ray14",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "TrMRG",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

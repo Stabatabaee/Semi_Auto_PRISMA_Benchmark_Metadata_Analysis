@@ -1,0 +1,18 @@
+{
+  "File": "Zheng_2024_Phys._Med._Biol._69_045008",
+  "Modality": "X-Ray, CT, MRI, Ultrasound",
+  "Datasets (train)": "IU X-ray, mimic-cxr, chexpert",
+  "Datasets (eval)": "IU X-ray, mimic-cxr, chexpert",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "Transformer, LSTM, CNN",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CNN",
+  "Lang Dec": "Transformer, LSTM",
+  "Fusion": "co-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

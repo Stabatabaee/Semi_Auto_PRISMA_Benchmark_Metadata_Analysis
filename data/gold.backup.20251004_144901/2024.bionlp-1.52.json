@@ -1,0 +1,18 @@
+{
+  "File": "2024.bionlp-1.52",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CheXpert, MIMIC-CXR, Open-i, PadChest",
+  "Datasets (eval)": "CheXpert, MIMIC-CXR, Open-i, PadChest",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "LLaVA-Med",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

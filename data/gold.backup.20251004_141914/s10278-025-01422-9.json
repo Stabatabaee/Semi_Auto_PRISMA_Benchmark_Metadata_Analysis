@@ -1,0 +1,18 @@
+{
+  "File": "s10278-025-01422-9",
+  "Modality": "X-Ray",
+  "Datasets (train)": "IU X-ray, MIMIC-CXR",
+  "Datasets (eval)": "IU X-ray, MIMIC-CXR",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "LSTM, Transformer, ViT",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LSTM, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

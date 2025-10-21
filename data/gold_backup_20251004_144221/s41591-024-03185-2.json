@@ -1,0 +1,18 @@
+{
+  "File": "s41591-024-03185-2",
+  "Modality": "X-Ray, CT, MRI, Ultrasound",
+  "Datasets (train)": "IU X-ray, mimic-cxr, chexpert, rsna pneumonia",
+  "Datasets (eval)": "IU X-ray, mimic-cxr, chexpert, rsna pneumonia",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "LLaVA",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation, zero-shot classification",
+  "Vision Enc": "CNN, ViT, CLIP, ResNet50",
+  "Lang Dec": "BERT, GPT-2, LLaMA, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "ITM",
+  "RAG": "Not reported",
+  "Metrics (primary)": "Not reported"
+}

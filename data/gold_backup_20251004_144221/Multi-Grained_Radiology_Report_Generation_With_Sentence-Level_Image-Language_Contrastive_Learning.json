@@ -1,0 +1,18 @@
+{
+  "File": "Multi-Grained_Radiology_Report_Generation_With_Sentence-Level_Image-Language_Contrastive_Learning",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CXR-RePaiR, IU X-ray, MIMIC-CXR",
+  "Datasets (eval)": "CXR-RePaiR, IU X-ray, MIMIC-CXR",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "CXR-IRGen",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CLIP, CNN",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

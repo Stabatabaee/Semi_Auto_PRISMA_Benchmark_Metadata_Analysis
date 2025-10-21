@@ -1,0 +1,18 @@
+{
+  "File": "Eye_Gaze_Guided_Cross-Modal_Alignment_Network_for_Radiology_Report_Generation",
+  "Modality": "X-Ray",
+  "Datasets (train)": "MIMIC-CXR, Open-i, REFLACX",
+  "Datasets (eval)": "MIMIC-CXR, Open-i, REFLACX",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "EGGCA-Net",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CNN, ResNet50",
+  "Lang Dec": "BERT, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

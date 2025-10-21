@@ -1,0 +1,18 @@
+{
+  "File": "978-3-031-22695-3_37",
+  "Modality": "X-Ray",
+  "Datasets (train)": "CheXpert, MIMIC-CXR",
+  "Datasets (eval)": "CheXpert, MIMIC-CXR",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "CheXpert",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LSTM, Transformer",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

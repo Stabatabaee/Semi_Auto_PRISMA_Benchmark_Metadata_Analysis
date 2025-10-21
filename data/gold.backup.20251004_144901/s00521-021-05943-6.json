@@ -1,0 +1,18 @@
+{
+  "File": "s00521-021-05943-6",
+  "Modality": "X-Ray, CT, Ultrasound",
+  "Datasets (train)": "IU X-ray, mimic-cxr, chexpert, nih chestx-ray14",
+  "Datasets (eval)": "IU X-ray, mimic-cxr, chexpert, nih chestx-ray14",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "CheXNet",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CNN, ResNet50",
+  "Lang Dec": "BERT, Transformer, LSTM",
+  "Fusion": "co-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

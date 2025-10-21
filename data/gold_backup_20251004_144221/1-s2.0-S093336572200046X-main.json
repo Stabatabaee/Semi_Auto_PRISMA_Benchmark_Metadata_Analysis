@@ -1,0 +1,18 @@
+{
+  "File": "1-s2.0-S093336572200046X-main",
+  "Modality": "CXR",
+  "Datasets (train)": "ZGT hospital, NIH",
+  "Datasets (eval)": "ZGT hospital, NIH",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "DenseNet, Bi-LSTM",
+  "Family": "Transformer",
+  "Class": "Report generation",
+  "Task": "Radiology report generation",
+  "Vision Enc": "DenseNet",
+  "Lang Dec": "Bi-LSTM",
+  "Fusion": "cross-attention",
+  "Objectives": "cross-entropy",
+  "RAG": "No",
+  "Metrics (primary)": "BLEU, ROUGE"
+}

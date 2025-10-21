@@ -1,0 +1,18 @@
+{
+  "File": "2024.bionlp-1.35",
+  "Modality": "X-Ray",
+  "Datasets (train)": "MIMIC-CXR, Open-i",
+  "Datasets (eval)": "MIMIC-CXR, Open-i",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "MiniGPT-4",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

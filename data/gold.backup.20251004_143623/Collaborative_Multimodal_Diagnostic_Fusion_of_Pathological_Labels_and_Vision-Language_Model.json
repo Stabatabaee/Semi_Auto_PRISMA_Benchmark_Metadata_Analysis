@@ -1,0 +1,18 @@
+{
+  "File": "Collaborative_Multimodal_Diagnostic_Fusion_of_Pathological_Labels_and_Vision-Language_Model",
+  "Modality": "X-Ray, MRI, Ultrasound",
+  "Datasets (train)": "IU X-ray, chexpert",
+  "Datasets (eval)": "IU X-ray, chexpert",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "BLIP, MiniGPT-4, XrayGPT",
+  "Family": "Transformer",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "ViT, CLIP",
+  "Lang Dec": "GPT-3, LLaMA, Transformer, LSTM",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}

@@ -1,0 +1,18 @@
+{
+  "File": "1-s2.0-S1361841522001578-main",
+  "Modality": "CXR",
+  "Datasets (train)": "CheXpert, IU X-ray, MIMIC-CXR",
+  "Datasets (eval)": "IU X-ray, MIMIC-CXR, MIMIC, CheXpert",
+  "Paired": "Yes",
+  "VLM?": "Yes",
+  "Model": "ResNet-101, LSTM",
+  "Family": "Transformer",
+  "Class": "Report generation",
+  "Task": "Radiology report generation",
+  "Vision Enc": "CNN, ResNet50",
+  "Lang Dec": "LLaMA",
+  "Fusion": "cross-attention",
+  "Objectives": "contrastive, ITM",
+  "RAG": "No",
+  "Metrics (primary)": "Not reported"
+}

@@ -1,0 +1,18 @@
+{
+  "File": "s41598-025-95666-8",
+  "Modality": "X-Ray, CT",
+  "Datasets (train)": "IU X-ray, chexpert, rsna pneumonia",
+  "Datasets (eval)": "IU X-ray, chexpert, rsna pneumonia",
+  "Paired": "Not reported",
+  "VLM?": "Yes",
+  "Model": "CheXNet",
+  "Family": "Not reported",
+  "Class": "VLM (multimodal)",
+  "Task": "report-generation",
+  "Vision Enc": "CNN, ViT, CLIP",
+  "Lang Dec": "BERT, GPT-2, Transformer",
+  "Fusion": "cross-attention, co-attention",
+  "Objectives": "contrastive",
+  "RAG": "Yes",
+  "Metrics (primary)": "Not reported"
+}
