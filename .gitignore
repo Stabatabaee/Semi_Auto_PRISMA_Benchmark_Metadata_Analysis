@@ -1,20 +1,25 @@
-# Python
+# build + venv
+.venv/
 __pycache__/
 *.pyc
-.venv/
-.env
 
-# Data & indexes
-index/
+# generated analysis + figures
 outputs/
-data/pdfs/
-data/snippets/
-data/gold/
-data/masks/
+outputs*/
+**/analysis_qwen_best/
+**/adv_figures/
+**/plots/
+*.png
+*.svg
+*.pdf
 
-# Jupyter
-.ipynb_checkpoints/
+# local data dumps / checkpoints (keep only tiny CSVs)
+data/*.pdf
+data/**/*.pdf
+data/**/*.pt
+data/**/*.bin
+data/**/*.ckpt
 
-# OS
+# caches
+*.ipynb_checkpoints
 .DS_Store
-.env
